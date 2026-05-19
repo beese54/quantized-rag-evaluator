@@ -58,6 +58,7 @@ desktop.ini
 .vscode/
 *.swp
 *.swo
+*.txt
 
 # ── Jupyter ───────────────────────────────────────────────────────────────────
 .ipynb_checkpoints/
