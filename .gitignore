@@ -1,0 +1,64 @@
+# ── Credentials / secrets ─────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.key
+secrets/
+
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+pip-wheel-metadata/
+
+# ── Virtual environments / conda ──────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── Large model / index artefacts ─────────────────────────────────────────────
+indexes/
+*.bin
+*.safetensors
+*.gguf
+*.pt
+*.pth
+
+# ── MLflow run data ───────────────────────────────────────────────────────────
+mlruns/
+mlflow.db
+
+# ── Phoenix local database ────────────────────────────────────────────────────
+phoenix.db
+phoenix.db-shm
+phoenix.db-wal
+.phoenix/
+
+# ── Raw documents (PDFs — large, not source code) ─────────────────────────────
+data/raw/
+
+# ── Outputs / generated artefacts ────────────────────────────────────────────
+outputs/
+data/eval/predictions_*.jsonl
+data/eval/last_predictions.jsonl
+
+# ── OS / editor noise ─────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ── Jupyter ───────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb

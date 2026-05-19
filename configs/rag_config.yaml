@@ -1,0 +1,26 @@
+# RAG pipeline settings — keep ALL of these fixed across quantization experiments.
+# Changing any of these invalidates the comparison.
+
+embedding:
+  model_name: BAAI/bge-small-en-v1.5
+  embed_batch_size: 32
+  device: cuda            # bge-small-en-v1.5 is ~100MB VRAM, safe alongside the LLM
+
+chunking:
+  chunk_size: 512         # tokens per chunk
+  chunk_overlap: 64       # overlap between adjacent chunks
+
+retrieval:
+  top_k: 5               # number of chunks returned per query
+  similarity_top_k: 5    # alias used by LlamaIndex
+
+index:
+  persist_dir: indexes
+  index_id: pub_rag_index
+
+documents:
+  data_dir: data/raw/pub_documents
+  metadata_file: data/raw/pub_documents/metadata.csv
+  supported_extensions:
+    - .pdf
+    - .txt

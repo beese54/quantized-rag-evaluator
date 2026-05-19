@@ -1,0 +1,30 @@
+# Evaluation pipeline settings.
+
+eval:
+  eval_file: data/eval/pub_qa_eval.jsonl
+  output_dir: outputs/predictions
+  report_dir: outputs/reports
+
+scoring:
+  keyword_recall_threshold: 0.5   # fraction of expected keywords that must appear
+  min_answer_length: 20           # characters
+  max_answer_length: 2000         # characters
+
+mlflow:
+  experiment_name: pub_quantized_rag_evaluator
+  tracking_uri: ""                # empty = local ./mlruns
+
+llm_judge:
+  enabled: true
+  provider: anthropic             # uses ANTHROPIC_API_KEY from .env
+  model: claude-haiku-4-5-20251001
+
+phoenix:
+  enabled: false
+  host: 127.0.0.1
+  port: 6006
+  project_name: pub_quantized_rag_evaluator
+
+human_review:
+  sample_fraction: 0.10           # random 10% sample
+  output_file: outputs/human_review_sample.csv

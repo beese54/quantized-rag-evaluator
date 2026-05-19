@@ -1,0 +1,70 @@
+services:
+  rag-eval:
+    build: .
+    image: quantized-rag-evaluator
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    ports:
+      - "6006:6006"   # Phoenix UI
+    env_file:
+      - .env
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - HF_HOME=/app/models
+    volumes:
+      - ./data:/app/data               # eval JSONL + PUB PDFs (user-provided)
+      - ./indexes:/app/indexes         # persisted FAISS index
+      - ./outputs:/app/outputs         # predictions + loop reports
+      - ./mlruns:/app/mlruns           # MLflow run artifacts (local fallback)
+      - model-cache:/app/models        # HF model downloads (persisted across runs)
+    depends_on:
+      - mlflow
+
+  streamlit:
+    build: .
+    image: quantized-rag-evaluator
+    command: streamlit run streamlit_app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"   # Streamlit dashboard
+    env_file:
+      - .env
+    environment:
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - HF_HOME=/app/models
+      - CACHE_MODELS=true
+    volumes:
+      - ./data:/app/data
+      - ./indexes:/app/indexes
+      - ./outputs:/app/outputs
+      - model-cache:/app/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    depends_on:
+      - mlflow
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.15.0
+    ports:
+      - "5000:5000"   # MLflow UI
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:///mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+    volumes:
+      - mlflow-data:/mlflow
+
+volumes:
+  model-cache:
+  mlflow-data:

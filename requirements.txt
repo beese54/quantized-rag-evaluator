@@ -1,0 +1,41 @@
+# ── Core ML ─────────────────────────────────────────────────────────────────
+# Install PyTorch FIRST with CUDA support (not via this file):
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu124
+transformers>=4.44.0,<5.0       # v5 changed APIs; pin to 4.x
+bitsandbytes>=0.43.1        # Windows + CUDA 12.x support added in 0.43
+accelerate>=0.31.0
+
+# ── RAG ──────────────────────────────────────────────────────────────────────
+llama-index>=0.11.0
+llama-index-embeddings-huggingface>=0.3.0
+llama-index-llms-huggingface>=0.3.0
+sentence-transformers>=3.0.0
+faiss-cpu>=1.8.0            # swap for faiss-gpu if you want GPU-accelerated ANN search
+
+# ── Experiment tracking ───────────────────────────────────────────────────────
+mlflow>=2.15.0
+
+# ── Data / utilities ─────────────────────────────────────────────────────────
+huggingface-hub>=0.24.0
+pandas>=2.0.0
+tqdm
+pyyaml
+python-dotenv
+pypdf>=4.0.0                # PDF loading
+
+# ── Optional: system info in hardware_check.py ────────────────────────────────
+psutil>=5.9.0
+
+# ── Dashboard ────────────────────────────────────────────────────────────────
+streamlit>=1.37.0
+plotly>=5.0.0
+
+# ── LLM Judge ────────────────────────────────────────────────────────────────
+anthropic>=0.30.0
+
+# ── Observability & Evaluation (Arize Phoenix) ────────────────────────────────
+arize-phoenix>=4.0.0
+arize-phoenix-evals>=0.24.0
+openinference-instrumentation-llama-index>=3.0.0
+opentelemetry-sdk>=1.24.0
+opentelemetry-exporter-otlp-proto-http>=1.24.0
