@@ -12,6 +12,7 @@ Usage:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 
@@ -50,6 +51,9 @@ def load_pub_documents(data_dir: str = "data/raw/pub_documents") -> list:
     skipped = 0
 
     for pdf_path in pdf_files:
+        year_match = re.search(r"(\d{4})", pdf_path.stem)
+        year = int(year_match.group(1)) if year_match else None
+
         try:
             reader = pypdf.PdfReader(str(pdf_path))
             for page_num, page in enumerate(reader.pages):
@@ -62,6 +66,7 @@ def load_pub_documents(data_dir: str = "data/raw/pub_documents") -> list:
                             metadata={
                                 "file_name": pdf_path.name,
                                 "page_num": page_num + 1,
+                                "year": year,
                             },
                             id_=f"{pdf_path.stem}_p{page_num + 1}",
                         ))

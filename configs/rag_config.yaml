@@ -11,8 +11,10 @@ chunking:
   chunk_overlap: 64       # overlap between adjacent chunks
 
 retrieval:
-  top_k: 5               # number of chunks returned per query
-  similarity_top_k: 5    # alias used by LlamaIndex
+  top_k: 5               # final number of chunks returned per query
+  similarity_top_k: 5    # alias used by LlamaIndex dense retriever
+  hybrid_mode: true      # BM25 (sparse) + FAISS (dense) fused via Reciprocal Rank Fusion
+  bm25_top_k: 5          # candidates from BM25 before fusion
 
 index:
   persist_dir: indexes
