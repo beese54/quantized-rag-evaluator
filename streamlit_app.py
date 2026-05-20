@@ -15,6 +15,12 @@ import plotly.graph_objects as go
 import streamlit as st
 import yaml
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
     page_title="Quantized RAG Evaluator",
@@ -236,6 +242,35 @@ def render_glossary():
     )
 
 
+# ── Per-question table styling helpers ───────────────────────────────────────
+
+def _style_0_to_1(val, low=0.4, high=0.7):
+    if val is None or not isinstance(val, (int, float)):
+        return ""
+    if val >= high: return "background-color: #22c55e; color: white; font-weight: bold"
+    if val >= low:  return "background-color: #f59e0b; color: white; font-weight: bold"
+    return                 "background-color: #ef4444; color: white; font-weight: bold"
+
+def _style_1_to_5(val):
+    if val is None or not isinstance(val, (int, float)):
+        return ""
+    if val >= 4: return "background-color: #22c55e; color: white; font-weight: bold"
+    if val >= 3: return "background-color: #f59e0b; color: white; font-weight: bold"
+    return              "background-color: #ef4444; color: white; font-weight: bold"
+
+def _style_hallucination(val):
+    if val == "No":  return "background-color: #22c55e; color: white; font-weight: bold"
+    if val == "Yes": return "background-color: #ef4444; color: white; font-weight: bold"
+    return ""
+
+def _style_latency(val):
+    if val is None or not isinstance(val, (int, float)):
+        return ""
+    if val <= 15: return "background-color: #22c55e; color: white; font-weight: bold"
+    if val <= 35: return "background-color: #f59e0b; color: white; font-weight: bold"
+    return               "background-color: #ef4444; color: white; font-weight: bold"
+
+
 # ── Tab 1: Performance Dashboard ──────────────────────────────────────────────
 
 def render_dashboard():
@@ -351,16 +386,30 @@ def render_dashboard():
             rows_q = []
             for p in all_preds[exp]:
                 rows_q.append({
-                    "Question": p.get("question", "")[:90] + ("…" if len(p.get("question", "")) > 90 else ""),
+                    "Question":       p.get("question", "")[:90] + ("…" if len(p.get("question", "")) > 90 else ""),
                     "Keyword Recall": p.get("keyword_recall"),
-                    "Token Overlap": p.get("token_overlap"),
-                    "Faithfulness": p.get("faithfulness"),
-                    "Correctness": p.get("correctness"),
-                    "Relevance": p.get("relevance"),
-                    "Hallucination": "Yes" if p.get("hallucination_detected") else "No",
-                    "Latency (s)": round(p["latency_seconds"], 2) if p.get("latency_seconds") else None,
+                    "Token Overlap":  p.get("token_overlap"),
+                    "Faithfulness":   p.get("faithfulness"),
+                    "Correctness":    p.get("correctness"),
+                    "Relevance":      p.get("relevance"),
+                    "Hallucination":  "Yes" if p.get("hallucination_detected") else "No",
+                    "Latency (s)":    round(p["latency_seconds"], 2) if p.get("latency_seconds") else None,
                 })
-            st.dataframe(pd.DataFrame(rows_q), width="stretch", hide_index=True)
+            df_q = pd.DataFrame(rows_q)
+            styled = (
+                df_q.style
+                .applymap(_style_0_to_1,                         subset=["Keyword Recall"])
+                .applymap(lambda v: _style_0_to_1(v, 0.3, 0.5), subset=["Token Overlap"])
+                .applymap(_style_1_to_5,                         subset=["Faithfulness", "Correctness", "Relevance"])
+                .applymap(_style_hallucination,                   subset=["Hallucination"])
+                .applymap(_style_latency,                         subset=["Latency (s)"])
+                .format({
+                    "Keyword Recall": lambda v: f"{v:.2f}" if isinstance(v, float) else "—",
+                    "Token Overlap":  lambda v: f"{v:.2f}" if isinstance(v, float) else "—",
+                    "Latency (s)":    lambda v: f"{v:.1f}s" if isinstance(v, float) else "—",
+                })
+            )
+            st.dataframe(styled, use_container_width=True, hide_index=True)
 
 
 # ── Tab 2: Live Query ─────────────────────────────────────────────────────────
