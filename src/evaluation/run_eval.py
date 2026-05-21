@@ -16,11 +16,15 @@ Usage:
     python src/evaluation/run_eval.py --experiment int4_nf4   # single experiment only
 """
 
+import sys
+from pathlib import Path
+# Ensure this project's modules resolve before any installed package (e.g. stale editable installs)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
 import argparse
 import json
 import gc
 import os
-from pathlib import Path
 
 import torch
 import yaml

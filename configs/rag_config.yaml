@@ -17,8 +17,8 @@ retrieval:
   bm25_top_k: 5          # candidates from BM25 (only used if hybrid_mode: true)
   year_aware: true        # enable year-intent detection and metadata-filtered retrieval
   max_year: 2025          # year returned for "latest"/"recent"/"current" queries
-  general_top_k_multiplier: 1   # no extra-wide pool for general queries (overloads small model)
-  filter_fallback_threshold: 2  # if year-filtered results < this, fall back to unfiltered
+  general_top_k_multiplier: 2   # wider pool for general queries → more years in context
+  filter_fallback_threshold: 3  # if year-filtered results < this, fall back to unfiltered
 
 index:
   persist_dir: indexes
