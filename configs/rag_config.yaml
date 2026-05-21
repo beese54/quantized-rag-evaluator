@@ -13,8 +13,12 @@ chunking:
 retrieval:
   top_k: 5               # final number of chunks returned per query
   similarity_top_k: 5    # alias used by LlamaIndex dense retriever
-  hybrid_mode: true      # BM25 (sparse) + FAISS (dense) fused via Reciprocal Rank Fusion
-  bm25_top_k: 5          # candidates from BM25 before fusion
+  hybrid_mode: false     # BM25 consistently worsened results — disabled
+  bm25_top_k: 5          # candidates from BM25 (only used if hybrid_mode: true)
+  year_aware: true        # enable year-intent detection and metadata-filtered retrieval
+  max_year: 2025          # year returned for "latest"/"recent"/"current" queries
+  general_top_k_multiplier: 1   # no extra-wide pool for general queries (overloads small model)
+  filter_fallback_threshold: 2  # if year-filtered results < this, fall back to unfiltered
 
 index:
   persist_dir: indexes

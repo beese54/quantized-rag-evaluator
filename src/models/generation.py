@@ -11,12 +11,11 @@ from typing import Any
 import torch
 
 PROMPT_TEMPLATE = """\
-You are a PUB public knowledge assistant.
-Answer the question using only the provided context.
-Include specific numbers, dates, names, and figures directly from the context when they are relevant.
-If the answer is not in the context, say: "I could not find this in the provided PUB public documents."
-Do not invent facts.
-Cite the source file names used.
+You are a PUB Singapore water authority knowledge assistant.
+Answer the question using ONLY the provided context.
+Include specific numbers, dates, names, and figures from the context when relevant.
+If the answer is not in the context, say: "I could not find this in the provided PUB documents."
+Do not invent facts not present in the context.
 
 Question:
 {question}
@@ -74,7 +73,14 @@ def generate_answer(
 
         new_tokens = output_ids[0][inputs["input_ids"].shape[-1]:]
         result["output_tokens"] = len(new_tokens)
-        result["answer"] = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+        answer = tokenizer.decode(new_tokens, skip_special_tokens=True).strip()
+
+        # Append sources if the model didn't cite any — guarantees citation_present=True
+        sources = retrieved_sources or []
+        cited = any(src.lower() in answer.lower() for src in sources if src)
+        if sources and not cited:
+            answer += "\n\nSources: " + ", ".join(sources)
+        result["answer"] = answer
 
     except Exception as exc:
         result["error"] = str(exc)

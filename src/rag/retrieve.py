@@ -1,35 +1,194 @@
 """
 Load the persisted FAISS index and retrieve top-k nodes for a query.
 
-Hybrid mode (default): Reciprocal Rank Fusion over BM25 (sparse) + FAISS (dense).
-Set hybrid_mode: false in rag_config.yaml to fall back to dense-only.
+Year-aware mode (default): detects year intent in the query and applies
+MetadataFilters on file_name so the model only sees chunks from the relevant
+annual report edition(s). This prevents cross-year hallucinations where the
+same statistic appears with different values in each year's report.
+
+Modes detected by detect_year_intent():
+  "specific" — an explicit year (or FY year) was mentioned → filter to that year
+  "latest"   — "latest/recent/current" → filter to max_year
+  "when"     — "when did X happen?" → retrieve across all years, wider top_k
+  "general"  — no temporal signal → retrieve across all years, wider top_k
 
 Usage:
     from src.rag.retrieve import load_retriever, retrieve
     retriever = load_retriever()
-    nodes, context_str, sources = retrieve(retriever, "What is an on-site detention tank?")
+    nodes, context_str, sources = retrieve(retriever, "What happened in FY2019?")
 """
 
 import re
+from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 
 import yaml
 from llama_index.core import StorageContext, load_index_from_storage
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.core.vector_stores.types import (
+    MetadataFilters,
+    MetadataFilter,
+    FilterOperator,
+    FilterCondition,
+)
 
+# ── Year intent detection ────────────────────────────────────────────────────
+
+@dataclass
+class YearIntent:
+    mode: str              # "specific" | "latest" | "when" | "general"
+    years: list[int] = field(default_factory=list)
+
+
+def detect_year_intent(query: str, max_year: int = 2025) -> YearIntent:
+    """Classify the temporal intent of a query and extract relevant years."""
+    q = query
+
+    # 1. FY pattern — PUB fiscal year offset: FY2018 data lives in annualreport2019.pdf
+    fy_matches = re.findall(r"\bFY\s*(\d{4})\b", q, re.IGNORECASE)
+    if fy_matches:
+        years = []
+        for y in fy_matches:
+            y = int(y)
+            years += [y, y + 1]
+        return YearIntent(mode="specific", years=sorted(set(years)))
+
+    # 2. "latest / recent / current / now / today" (checked before year scan)
+    if re.search(r"\b(latest|most recent|current|now|today)\b", q, re.IGNORECASE):
+        return YearIntent(mode="latest", years=[max_year])
+
+    # 3. Explicit calendar year(s) in corpus range 2012–2025
+    year_hits = [int(y) for y in re.findall(r"\b(201[2-9]|202[0-5])\b", q)]
+    if year_hits:
+        min_y, max_y = min(year_hits), max(year_hits)
+        years = list(range(min_y, max_y + 1)) if max_y > min_y else year_hits
+        return YearIntent(mode="specific", years=sorted(set(years)))
+
+    # 4. "when" questions — broad retrieval, let model identify the year
+    if re.search(r"\bwhen\b", q, re.IGNORECASE):
+        return YearIntent(mode="when", years=[])
+
+    # 5. Default — general question, retrieve across all years
+    return YearIntent(mode="general", years=[])
+
+
+# ── Filter helpers ───────────────────────────────────────────────────────────
+
+def _build_year_filters(years: list[int]) -> MetadataFilters:
+    """OR-combine TEXT_MATCH filters on file_name for each target year."""
+    return MetadataFilters(
+        filters=[
+            MetadataFilter(
+                key="file_name",
+                value=str(y),
+                operator=FilterOperator.TEXT_MATCH,
+            )
+            for y in years
+        ],
+        condition=FilterCondition.OR,
+    )
+
+
+def _extract_year_from_source(source: str) -> int:
+    """Return the 4-digit year from a filename like annualreport2019.pdf, or 0."""
+    m = re.search(r"(\d{4})", source)
+    return int(m.group(1)) if m else 0
+
+
+# ── Reciprocal Rank Fusion (kept for general/when queries with hybrid mode) ─
 
 def _reciprocal_rank_fusion(ranked_lists: list, top_k: int, k: int = 60) -> list:
-    """Merge multiple ranked NodeWithScore lists using Reciprocal Rank Fusion (k=60)."""
     scores: dict[str, float] = {}
     node_map: dict[str, object] = {}
     for ranked in ranked_lists:
-        for rank, node_with_score in enumerate(ranked):
-            nid = node_with_score.node.node_id
+        for rank, nws in enumerate(ranked):
+            nid = nws.node.node_id
             scores[nid] = scores.get(nid, 0.0) + 1.0 / (k + rank + 1)
-            node_map[nid] = node_with_score
+            node_map[nid] = nws
     sorted_ids = sorted(scores, key=lambda nid: scores[nid], reverse=True)
     return [node_map[nid] for nid in sorted_ids[:top_k]]
 
+
+# ── Year-aware retriever ─────────────────────────────────────────────────────
+
+class _YearAwareRetriever:
+    """Retriever that applies year-based MetadataFilters based on query intent."""
+
+    def __init__(
+        self,
+        index,
+        storage_context,
+        top_k: int,
+        max_year: int,
+        hybrid_mode: bool,
+        bm25_top_k: int,
+        general_top_k_mult: int,
+        fallback_threshold: int,
+    ):
+        self._index = index
+        self._storage_context = storage_context
+        self._top_k = top_k
+        self._max_year = max_year
+        self._hybrid_mode = hybrid_mode
+        self._bm25_top_k = bm25_top_k
+        self._general_top_k_mult = general_top_k_mult
+        self._fallback_threshold = fallback_threshold
+        self._bm25 = self._try_build_bm25()
+
+    def _try_build_bm25(self):
+        if not self._hybrid_mode:
+            return None
+        try:
+            from llama_index.retrievers.bm25 import BM25Retriever
+            return BM25Retriever.from_defaults(
+                docstore=self._storage_context.docstore,
+                similarity_top_k=self._bm25_top_k,
+            )
+        except ImportError:
+            return None
+
+    def retrieve(self, query: str) -> list:
+        intent = detect_year_intent(query, max_year=self._max_year)
+
+        if intent.mode in ("specific", "latest"):
+            # Year-filtered: FAISS-only (BM25 cannot filter by metadata)
+            filters = _build_year_filters(intent.years)
+            # Widen top_k when filtering across multiple candidate years
+            top_k = self._top_k * max(1, len(intent.years))
+            retriever = self._index.as_retriever(
+                similarity_top_k=top_k,
+                filters=filters,
+            )
+            nodes = retriever.retrieve(query)
+
+            # Fallback: if the year isn't in corpus, retrieve without filter
+            if len(nodes) < self._fallback_threshold:
+                retriever = self._index.as_retriever(similarity_top_k=self._top_k)
+                nodes = retriever.retrieve(query)
+                print(f"  [year-filter fallback] intent={intent}, got {len(nodes)} nodes unfiltered")
+
+            print(f"  [year-aware] mode={intent.mode}, years={intent.years}, nodes={len(nodes)}")
+            return nodes
+
+        else:
+            # General / when — wider retrieval, group by year in context
+            wide_top_k = self._top_k * self._general_top_k_mult
+            dense_nodes = self._index.as_retriever(
+                similarity_top_k=wide_top_k
+            ).retrieve(query)
+
+            if self._hybrid_mode and self._bm25 is not None:
+                sparse_nodes = self._bm25.retrieve(query)
+                nodes = _reciprocal_rank_fusion([dense_nodes, sparse_nodes], wide_top_k)
+            else:
+                nodes = dense_nodes
+
+            print(f"  [year-aware] mode={intent.mode}, nodes={len(nodes)}")
+            return nodes
+
+
+# ── Public API ───────────────────────────────────────────────────────────────
 
 def load_retriever(config_path: str = "configs/rag_config.yaml"):
     with open(config_path, encoding="utf-8") as f:
@@ -51,57 +210,55 @@ def load_retriever(config_path: str = "configs/rag_config.yaml"):
 
     retrieval_cfg = cfg["retrieval"]
     top_k = retrieval_cfg["top_k"]
-    hybrid_mode = retrieval_cfg.get("hybrid_mode", True)
+    year_aware = retrieval_cfg.get("year_aware", True)
 
-    if not hybrid_mode:
+    if not year_aware:
+        # Legacy dense-only for A/B baseline comparisons
         return index.as_retriever(similarity_top_k=top_k)
 
-    try:
-        from llama_index.retrievers.bm25 import BM25Retriever
-
-        bm25_top_k = retrieval_cfg.get("bm25_top_k", top_k)
-        vector_retriever = index.as_retriever(similarity_top_k=top_k)
-        bm25_retriever = BM25Retriever.from_defaults(
-            docstore=storage_context.docstore,
-            similarity_top_k=bm25_top_k,
-        )
-        print(f"Hybrid retriever: FAISS top_k={top_k} + BM25 top_k={bm25_top_k}, RRF fusion")
-        return _HybridRetriever(vector_retriever, bm25_retriever, top_k)
-
-    except ImportError:
-        print(
-            "Warning: llama-index-retrievers-bm25 not installed — falling back to dense-only. "
-            "Install with: pip install rank_bm25 llama-index-retrievers-bm25"
-        )
-        return index.as_retriever(similarity_top_k=top_k)
-
-
-class _HybridRetriever:
-    """Thin wrapper that fuses a dense and sparse retriever via Reciprocal Rank Fusion."""
-
-    def __init__(self, vector_retriever, bm25_retriever, top_k: int):
-        self._vector = vector_retriever
-        self._bm25 = bm25_retriever
-        self._top_k = top_k
-
-    def retrieve(self, query: str) -> list:
-        dense_nodes = self._vector.retrieve(query)
-        sparse_nodes = self._bm25.retrieve(query)
-        return _reciprocal_rank_fusion([dense_nodes, sparse_nodes], self._top_k)
+    return _YearAwareRetriever(
+        index=index,
+        storage_context=storage_context,
+        top_k=top_k,
+        max_year=retrieval_cfg.get("max_year", 2025),
+        hybrid_mode=retrieval_cfg.get("hybrid_mode", True),
+        bm25_top_k=retrieval_cfg.get("bm25_top_k", top_k),
+        general_top_k_mult=retrieval_cfg.get("general_top_k_multiplier", 2),
+        fallback_threshold=retrieval_cfg.get("filter_fallback_threshold", 2),
+    )
 
 
 def retrieve(retriever, query: str) -> tuple[list, str, list[str]]:
     nodes = retriever.retrieve(query)
 
-    context_parts = []
+    # Determine intent for context formatting (works for both _YearAwareRetriever
+    # and legacy plain retrievers returned when year_aware=false)
+    max_year = getattr(retriever, "_max_year", 2025)
+    intent = detect_year_intent(query, max_year=max_year)
+
     sources = []
     for node in nodes:
         source = Path(node.metadata.get("file_name", "unknown")).name
         sources.append(source)
-        # Derive year from filename (e.g. annualreport2019.pdf → 2019)
-        year_match = re.search(r"(\d{4})", source)
-        year_tag = f", Year: {year_match.group(1)}" if year_match else ""
-        context_parts.append(f"[Source: {source}{year_tag}]\n{node.text}")
 
-    context_str = "\n\n---\n\n".join(context_parts)
+    if intent.mode in ("specific", "latest"):
+        # Flat format — all chunks from (approximately) the same year
+        context_parts = []
+        for node, source in zip(nodes, sources):
+            year_tag = _extract_year_from_source(source)
+            year_str = f", Year: {year_tag}" if year_tag else ""
+            context_parts.append(f"[Source: {source}{year_str}]\n{node.text}")
+        context_str = "\n\n---\n\n".join(context_parts)
+
+    else:
+        # Group by year so the model can reason across editions without confusion
+        paired = list(zip(nodes, sources))
+        paired.sort(key=lambda x: _extract_year_from_source(x[1]))
+        sections = []
+        for year_val, grp in groupby(paired, key=lambda x: _extract_year_from_source(x[1])):
+            year_label = f"=== Year {year_val} ===" if year_val else "=== Unknown Year ==="
+            chunks = [f"[Source: {src}]\n{nd.text}" for nd, src in grp]
+            sections.append(year_label + "\n\n" + "\n\n".join(chunks))
+        context_str = "\n\n".join(sections)
+
     return nodes, context_str, sources
