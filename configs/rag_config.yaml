@@ -7,8 +7,8 @@ embedding:
   device: cuda            # bge-small-en-v1.5 is ~100MB VRAM, safe alongside the LLM
 
 chunking:
-  chunk_size: 512         # tokens per chunk
-  chunk_overlap: 64       # overlap between adjacent chunks
+  chunk_size: 256         # tokens per chunk (reduced from 512 to cut cross-year stat mixing)
+  chunk_overlap: 32       # overlap between adjacent chunks
 
 retrieval:
   top_k: 5               # final number of chunks returned per query
@@ -25,8 +25,12 @@ retrieval:
   rerank_general_model: BAAI/bge-reranker-base
 
 index:
-  persist_dir: indexes
-  index_id: pub_rag_index
+  persist_dir_specific: indexes/c256   # chunk_size=256, routed to by specific/latest queries
+  persist_dir_general:  indexes/c512   # chunk_size=512, routed to by general/when queries
+  chunk_size_specific: 256
+  chunk_overlap_specific: 32
+  chunk_size_general: 512
+  chunk_overlap_general: 64
 
 documents:
   data_dir: data/raw/pub_documents

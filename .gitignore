@@ -50,12 +50,23 @@ outputs/
 data/eval/predictions_*.jsonl
 data/eval/last_predictions.jsonl
 
+# ── Eval & build run logs ─────────────────────────────────────────────────────
+data/eval/*.log
+eval_*.log
+
+# ── Debug / scratch utilities (not part of the reproducible pipeline) ─────────
+debug_retrieve.py
+
+# ── Dashboard data copies (large prediction files duplicated for portability) ──
+dashboard/data/*.jsonl
+
 # ── OS / editor noise ─────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
 desktop.ini
 .idea/
 .vscode/
+.claude/
 *.swp
 *.swo
 *.txt

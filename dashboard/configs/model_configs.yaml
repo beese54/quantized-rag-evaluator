@@ -1,0 +1,49 @@
+# Model configurations for each quantization experiment.
+# The eval runner iterates over the `experiments` list in order.
+
+default:
+  model_name: Qwen/Qwen2.5-1.5B-Instruct
+  max_new_tokens: 512
+  temperature: 0.0        # deterministic for reproducibility
+  device_map: auto
+
+experiments:
+  - name: bf16_baseline
+    model_name: Qwen/Qwen2.5-1.5B-Instruct
+    quantization_type: bf16
+    torch_dtype: bfloat16
+    load_in_8bit: false
+    load_in_4bit: false
+    max_new_tokens: 512
+    temperature: 0.0
+
+  - name: int8
+    model_name: Qwen/Qwen2.5-1.5B-Instruct
+    quantization_type: int8
+    torch_dtype: bfloat16   # compute dtype inside bnb
+    load_in_8bit: true
+    load_in_4bit: false
+    max_new_tokens: 512
+    temperature: 0.0
+
+  - name: int4_nf4
+    model_name: Qwen/Qwen2.5-1.5B-Instruct
+    quantization_type: int4
+    torch_dtype: bfloat16
+    load_in_8bit: false
+    load_in_4bit: true
+    bnb_4bit_quant_type: nf4
+    bnb_4bit_use_double_quant: true
+    bnb_4bit_compute_dtype: bfloat16
+    max_new_tokens: 512
+    temperature: 0.0
+
+# Optional stretch: uncomment if you have >8GB VRAM
+# - name: bf16_3b
+#   model_name: Qwen/Qwen2.5-3B-Instruct
+#   quantization_type: bf16
+#   torch_dtype: bfloat16
+#   load_in_8bit: false
+#   load_in_4bit: false
+#   max_new_tokens: 512
+#   temperature: 0.0

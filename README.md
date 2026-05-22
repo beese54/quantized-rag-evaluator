@@ -6,6 +6,8 @@ A local learning project that measures how LLM answer quality degrades as open-w
 
 ---
 
+![Quantized RAG Evaluator Overview](Quantized_rag_evaluator_overview.jpg)
+
 ## Docker Quick Start
 
 The fastest way to run this project — no conda, no manual PyTorch install.

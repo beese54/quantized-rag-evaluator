@@ -113,12 +113,18 @@ def _reciprocal_rank_fusion(ranked_lists: list, top_k: int, k: int = 60) -> list
 # ── Year-aware retriever ─────────────────────────────────────────────────────
 
 class _YearAwareRetriever:
-    """Retriever that applies year-based MetadataFilters based on query intent."""
+    """Retriever that applies year-based MetadataFilters based on query intent.
+
+    Routes specific/latest queries to index_specific (c256 — tighter chunks, less
+    cross-year stat mixing) and general/when queries to index_general (c512 — wider
+    chunks, richer context for open-ended questions).
+    """
 
     def __init__(
         self,
-        index,
-        storage_context,
+        index_specific,
+        index_general,
+        storage_context_general,
         top_k: int,
         max_year: int,
         hybrid_mode: bool,
@@ -130,8 +136,9 @@ class _YearAwareRetriever:
         rerank_general: bool = False,
         rerank_general_model: str = "",
     ):
-        self._index = index
-        self._storage_context = storage_context
+        self._index_specific = index_specific
+        self._index_general  = index_general
+        self._storage_context = storage_context_general  # BM25 uses the general docstore
         self._top_k = top_k
         self._max_year = max_year
         self._hybrid_mode = hybrid_mode
@@ -173,11 +180,10 @@ class _YearAwareRetriever:
         intent = detect_year_intent(query, max_year=self._max_year)
 
         if intent.mode in ("specific", "latest"):
-            # Year-filtered: FAISS-only (BM25 cannot filter by metadata)
+            # c256 index: tighter chunks reduce cross-year stat mixing
             filters = _build_year_filters(intent.years)
-            # Widen top_k when filtering across multiple candidate years
             top_k = self._top_k * max(1, len(intent.years))
-            retriever = self._index.as_retriever(
+            retriever = self._index_specific.as_retriever(
                 similarity_top_k=top_k,
                 filters=filters,
             )
@@ -185,7 +191,7 @@ class _YearAwareRetriever:
 
             # Fallback: if the year isn't in corpus, retrieve without filter
             if len(nodes) < self._fallback_threshold:
-                retriever = self._index.as_retriever(similarity_top_k=self._top_k)
+                retriever = self._index_specific.as_retriever(similarity_top_k=self._top_k)
                 nodes = retriever.retrieve(query)
                 print(f"  [year-filter fallback] intent={intent}, got {len(nodes)} nodes unfiltered")
 
@@ -195,9 +201,9 @@ class _YearAwareRetriever:
             return nodes
 
         else:
-            # General / when — wider retrieval, group by year in context
+            # c512 index: wider chunks give richer context for general/when questions
             wide_top_k = self._top_k * self._general_top_k_mult
-            dense_nodes = self._index.as_retriever(
+            dense_nodes = self._index_general.as_retriever(
                 similarity_top_k=wide_top_k
             ).retrieve(query)
 
@@ -220,31 +226,40 @@ def load_retriever(config_path: str = "configs/rag_config.yaml"):
     with open(config_path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
-    persist_dir = Path(cfg["index"]["persist_dir"])
-    if not persist_dir.exists():
-        raise FileNotFoundError(
-            f"Index not found at {persist_dir.resolve()}. Run src/rag/build_index.py first."
-        )
+    index_cfg = cfg["index"]
+    persist_dir_specific = Path(index_cfg["persist_dir_specific"])
+    persist_dir_general  = Path(index_cfg["persist_dir_general"])
+
+    for pd, label in [(persist_dir_specific, "specific (c256)"), (persist_dir_general, "general (c512)")]:
+        if not pd.exists():
+            raise FileNotFoundError(
+                f"Index '{label}' not found at {pd.resolve()}. "
+                f"Run: python src/rag/build_index.py --variant {'specific' if 'c256' in label else 'general'}"
+            )
 
     embed_model = HuggingFaceEmbedding(
         model_name=cfg["embedding"]["model_name"],
         device=cfg["embedding"].get("device", "cpu"),
     )
 
-    storage_context = StorageContext.from_defaults(persist_dir=str(persist_dir))
-    index = load_index_from_storage(storage_context, embed_model=embed_model)
+    sc_specific = StorageContext.from_defaults(persist_dir=str(persist_dir_specific))
+    index_specific = load_index_from_storage(sc_specific, embed_model=embed_model)
+
+    sc_general = StorageContext.from_defaults(persist_dir=str(persist_dir_general))
+    index_general = load_index_from_storage(sc_general, embed_model=embed_model)
 
     retrieval_cfg = cfg["retrieval"]
     top_k = retrieval_cfg["top_k"]
     year_aware = retrieval_cfg.get("year_aware", True)
 
     if not year_aware:
-        # Legacy dense-only for A/B baseline comparisons
-        return index.as_retriever(similarity_top_k=top_k)
+        # Legacy dense-only — use the general (c512) index for backward compat
+        return index_general.as_retriever(similarity_top_k=top_k)
 
     return _YearAwareRetriever(
-        index=index,
-        storage_context=storage_context,
+        index_specific=index_specific,
+        index_general=index_general,
+        storage_context_general=sc_general,
         top_k=top_k,
         max_year=retrieval_cfg.get("max_year", 2025),
         hybrid_mode=retrieval_cfg.get("hybrid_mode", True),
