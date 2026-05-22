@@ -125,6 +125,10 @@ class _YearAwareRetriever:
         bm25_top_k: int,
         general_top_k_mult: int,
         fallback_threshold: int,
+        rerank: bool = False,
+        rerank_model: str = "",
+        rerank_general: bool = False,
+        rerank_general_model: str = "",
     ):
         self._index = index
         self._storage_context = storage_context
@@ -135,6 +139,8 @@ class _YearAwareRetriever:
         self._general_top_k_mult = general_top_k_mult
         self._fallback_threshold = fallback_threshold
         self._bm25 = self._try_build_bm25()
+        self._reranker = self._load_reranker(rerank_model) if rerank else None
+        self._general_reranker = self._load_reranker(rerank_general_model) if rerank_general else None
 
     def _try_build_bm25(self):
         if not self._hybrid_mode:
@@ -147,6 +153,21 @@ class _YearAwareRetriever:
             )
         except ImportError:
             return None
+
+    def _load_reranker(self, model_name: str):
+        from sentence_transformers import CrossEncoder
+        print(f"  Loading re-ranker: {model_name}")
+        return CrossEncoder(model_name)
+
+    def _rerank(self, query: str, nodes: list, reranker) -> list:
+        if len(nodes) <= self._top_k:
+            return nodes
+        pairs = [(query, node.node.text) for node in nodes]
+        scores = reranker.predict(pairs, show_progress_bar=False)
+        ranked = sorted(zip(scores, nodes), key=lambda x: x[0], reverse=True)
+        kept = [n for _, n in ranked[: self._top_k]]
+        print(f"  [rerank] {len(nodes)} -> {len(kept)} nodes")
+        return kept
 
     def retrieve(self, query: str) -> list:
         intent = detect_year_intent(query, max_year=self._max_year)
@@ -168,6 +189,8 @@ class _YearAwareRetriever:
                 nodes = retriever.retrieve(query)
                 print(f"  [year-filter fallback] intent={intent}, got {len(nodes)} nodes unfiltered")
 
+            if self._reranker:
+                nodes = self._rerank(query, nodes, self._reranker)
             print(f"  [year-aware] mode={intent.mode}, years={intent.years}, nodes={len(nodes)}")
             return nodes
 
@@ -183,6 +206,9 @@ class _YearAwareRetriever:
                 nodes = _reciprocal_rank_fusion([dense_nodes, sparse_nodes], wide_top_k)
             else:
                 nodes = dense_nodes
+
+            if self._general_reranker is not None:
+                nodes = self._rerank(query, nodes, self._general_reranker)
 
             print(f"  [year-aware] mode={intent.mode}, nodes={len(nodes)}")
             return nodes
@@ -225,6 +251,10 @@ def load_retriever(config_path: str = "configs/rag_config.yaml"):
         bm25_top_k=retrieval_cfg.get("bm25_top_k", top_k),
         general_top_k_mult=retrieval_cfg.get("general_top_k_multiplier", 2),
         fallback_threshold=retrieval_cfg.get("filter_fallback_threshold", 2),
+        rerank=retrieval_cfg.get("rerank", False),
+        rerank_model=retrieval_cfg.get("rerank_model", ""),
+        rerank_general=retrieval_cfg.get("rerank_general", False),
+        rerank_general_model=retrieval_cfg.get("rerank_general_model", ""),
     )
 
 

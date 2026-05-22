@@ -17,8 +17,12 @@ retrieval:
   bm25_top_k: 5          # candidates from BM25 (only used if hybrid_mode: true)
   year_aware: true        # enable year-intent detection and metadata-filtered retrieval
   max_year: 2025          # year returned for "latest"/"recent"/"current" queries
-  general_top_k_multiplier: 2   # wider pool for general queries → more years in context
+  general_top_k_multiplier: 2   # retrieve 10 for general/when; BGE reranker trims to top_k
   filter_fallback_threshold: 3  # if year-filtered results < this, fall back to unfiltered
+  rerank: true
+  rerank_model: cross-encoder/ms-marco-MiniLM-L-6-v2
+  rerank_general: true          # apply BGE reranker to general/when queries
+  rerank_general_model: BAAI/bge-reranker-base
 
 index:
   persist_dir: indexes
